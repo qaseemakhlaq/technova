@@ -1,0 +1,155 @@
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    font-family: Arial, sans-serif;
+}
+
+html {
+    scroll-behavior: smooth;
+}
+
+body {
+    background: #0b1220;
+    color: white;
+}
+
+.navbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 25px 9%;
+    background: #111c30;
+}
+
+.navbar h2 span,
+.hero h1 span {
+    color: #22d3ee;
+}
+
+.navbar ul {
+    display: flex;
+    list-style: none;
+    gap: 30px;
+}
+
+.navbar a {
+    text-decoration: none;
+    color: white;
+}
+
+.navbar a:hover {
+    color: #22d3ee;
+}
+
+.hero {
+    min-height: 520px;
+    display: flex;
+    align-items: center;
+    padding: 70px 10%;
+    background: linear-gradient(120deg, #101d35, #123b5a);
+}
+
+.hero-content {
+    max-width: 650px;
+}
+
+.tag {
+    color: #22d3ee;
+    letter-spacing: 3px;
+    margin-bottom: 20px;
+}
+
+.hero h1 {
+    font-size: 60px;
+    margin-bottom: 20px;
+}
+
+.hero-content > p:not(.tag) {
+    line-height: 1.8;
+    color: #cbd5e1;
+    margin-bottom: 30px;
+}
+
+.btn {
+    display: inline-block;
+    padding: 14px 25px;
+    background: #0891b2;
+    color: white;
+    text-decoration: none;
+    border-radius: 6px;
+}
+
+.btn:hover {
+    background: #0e7490;
+}
+
+.services,
+.about,
+.contact {
+    padding: 80px 10%;
+    text-align: center;
+}
+
+.services > p,
+.about p,
+.contact p {
+    color: #94a3b8;
+    margin-top: 15px;
+    line-height: 1.8;
+}
+
+.cards {
+    display: flex;
+    gap: 25px;
+    margin-top: 40px;
+}
+
+.card {
+    flex: 1;
+    padding: 35px 20px;
+    background: #17243a;
+    border-radius: 12px;
+}
+
+.card p {
+    color: #94a3b8;
+    margin-top: 15px;
+    line-height: 1.6;
+}
+
+.contact {
+    background: #111c30;
+}
+
+.contact .btn {
+    margin-top: 25px;
+}
+
+footer {
+    text-align: center;
+    padding: 25px;
+    color: #94a3b8;
+}
+
+@media (max-width: 700px) {
+    .navbar {
+        flex-direction: column;
+        gap: 20px;
+    }
+
+    .navbar ul {
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 15px;
+    }
+
+    .hero h1 {
+        font-size: 42px;
+    }
+
+    .cards {
+        flex-direction: column;
+    }
+}
