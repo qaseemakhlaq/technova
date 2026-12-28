@@ -15,9 +15,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build and Push Docker Image
-    runs-on: [self-hosted, linux, x64, production]
+  build-deploy:
+    name: Build and Deploy
+    runs-on: [self-hosted, linux, x64]
 
     steps:
       - name: Checkout Code
@@ -39,3 +39,55 @@ jobs:
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
           docker push "$IMAGE:${GITHUB_SHA}"
           docker push "$IMAGE:latest"
+
+      - name: Deploy to Production
+        run: |
+          set -Eeuo pipefail
+
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          CONTAINER="technova-container"
+          BACKUP="technova-container-rollback"
+
+          docker pull "$IMAGE:${GITHUB_SHA}"
+
+          if docker container inspect "$BACKUP" >/dev/null 2>&1; then
+            echo "Old backup container exists. Manual inspection required."
+            exit 1
+          fi
+
+          docker rename "$CONTAINER" "$BACKUP"
+
+          rollback() {
+            docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+            docker rename "$BACKUP" "$CONTAINER"
+            echo "Rollback completed."
+          }
+
+          if ! docker run -d \
+            --name "$CONTAINER" \
+            --restart unless-stopped \
+            -p 8081:80 \
+            "$IMAGE:${GITHUB_SHA}"; then
+            rollback
+            exit 1
+          fi
+
+          HEALTHY=0
+
+          for i in {1..15}; do
+            if curl -fsS http://127.0.0.1:8081/ >/dev/null; then
+              HEALTHY=1
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$HEALTHY" -ne 1 ]; then
+            docker logs "$CONTAINER" || true
+            rollback
+            exit 1
+          fi
+
+          docker rm -f "$BACKUP"
+
+          echo "Production deployment successful!"
