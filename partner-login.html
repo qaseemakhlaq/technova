@@ -1,0 +1,69 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Partners Login | TechNova</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body class="login-page">
+
+    <div class="login-container">
+
+        <div class="login-logo">
+            <h2>Tech<span>Nova.</span></h2>
+            <p>Partner Portal</p>
+        </div>
+
+        <h2>Welcome Back!</h2>
+        <p class="login-subtitle">
+            Login to access your partner dashboard.
+        </p>
+
+        <form id="partnerLoginForm">
+
+            <label>Email Address</label>
+            <input
+                type="email"
+                id="email"
+                placeholder="Enter your email"
+                required
+            >
+
+            <label>Password</label>
+            <input
+                type="password"
+                id="password"
+                placeholder="Enter your password"
+                required
+            >
+
+            <div class="login-options">
+                <label>
+                    <input type="checkbox" id="remember">
+                    Remember me
+                </label>
+                <a href="mailto:info@example.com?subject=Password%20Reset">
+                    Forgot Password?
+                </a>
+            </div>
+
+            <button type="submit" class="login-submit">
+                Login to Partner Portal
+            </button>
+
+            <p id="loginMessage"></p>
+
+        </form>
+
+        <a href="index.html" class="back-home">
+            ← Back to Website
+        </a>
+
+    </div>
+
+    <script src="partner-login.js"></script>
+
+</body>
+</html>
