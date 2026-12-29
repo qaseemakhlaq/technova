@@ -11,35 +11,44 @@ permissions:
   packages: write
 
 concurrency:
-  group: technova-production
+  group: technova-deployment
   cancel-in-progress: false
 
 jobs:
   build-deploy:
-    name: Build and Deploy
+    name: Build, Production and DR Deployment
     runs-on: [self-hosted, linux, x64]
 
     steps:
+      # STEP 1: Get latest source code
       - name: Checkout Code
         uses: actions/checkout@v4
 
+      # STEP 2: Login to GitHub Container Registry
       - name: Login to GHCR
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io \
             -u "${{ github.actor }}" --password-stdin
 
+      # STEP 3: Build Docker image
       - name: Build Docker Image
         run: |
+          set -e
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+
           docker build -t "$IMAGE:${GITHUB_SHA}" .
           docker tag "$IMAGE:${GITHUB_SHA}" "$IMAGE:latest"
 
+      # STEP 4: Push image to GHCR
       - name: Push Docker Image
         run: |
+          set -e
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+
           docker push "$IMAGE:${GITHUB_SHA}"
           docker push "$IMAGE:latest"
 
+      # STEP 5: Deploy to Production
       - name: Deploy to Production
         run: |
           set -Eeuo pipefail
@@ -50,28 +59,43 @@ jobs:
 
           docker pull "$IMAGE:${GITHUB_SHA}"
 
-          if docker container inspect "$BACKUP" >/dev/null 2>&1; then
-            echo "Old backup container exists. Manual inspection required."
+          if ! docker container inspect "$CONTAINER" >/dev/null 2>&1; then
+            echo "Production container not found."
             exit 1
           fi
 
+          if docker container inspect "$BACKUP" >/dev/null 2>&1; then
+            echo "Old backup exists. Manual inspection required."
+            exit 1
+          fi
+
+          # Rename and stop old container to release port 8081
           docker rename "$CONTAINER" "$BACKUP"
+          docker stop "$BACKUP"
 
           rollback() {
+            echo "Production rollback started..."
+
             docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+
+            docker start "$BACKUP"
             docker rename "$BACKUP" "$CONTAINER"
-            echo "Rollback completed."
+
+            echo "Production rollback completed."
           }
 
+          # Start new Production container
           if ! docker run -d \
             --name "$CONTAINER" \
             --restart unless-stopped \
             -p 8081:80 \
             "$IMAGE:${GITHUB_SHA}"; then
+
             rollback
             exit 1
           fi
 
+          # Production health check
           HEALTHY=0
 
           for i in {1..15}; do
@@ -88,6 +112,124 @@ jobs:
             exit 1
           fi
 
+          # Remove old backup after successful deployment
           docker rm -f "$BACKUP"
 
           echo "Production deployment successful!"
+
+      # STEP 6: Deploy to DR through SSH
+      - name: Deploy to DR
+        env:
+          DR_HOST: ${{ secrets.DR_HOST }}
+          DR_USER: ${{ secrets.DR_USER }}
+          DR_SSH_KEY: ${{ secrets.DR_SSH_KEY }}
+          IMAGE: ghcr.io/${{ github.repository }}
+          TAG: ${{ github.sha }}
+
+        run: |
+          set -Eeuo pipefail
+
+          # Validate required secrets
+          : "${DR_HOST:?DR_HOST secret is missing}"
+          : "${DR_USER:?DR_USER secret is missing}"
+          : "${DR_SSH_KEY:?DR_SSH_KEY secret is missing}"
+
+          # Prepare SSH private key
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          KEY_FILE="$HOME/.ssh/technova_dr_deploy"
+
+          printf '%s\n' "$DR_SSH_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+
+          # Always remove private key after this step
+          trap 'rm -f "$KEY_FILE"' EXIT
+
+          # Connect to DR and execute deployment script
+          ssh -i "$KEY_FILE" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=10 \
+            "$DR_USER@$DR_HOST" \
+            "bash -s -- '$IMAGE' '$TAG'" <<'REMOTE_SCRIPT'
+
+          set -Eeuo pipefail
+
+          IMAGE="$1"
+          TAG="$2"
+
+          CONTAINER="technova-dr"
+          BACKUP="technova-dr-rollback"
+
+          echo "Pulling Docker image on DR..."
+          docker pull "$IMAGE:$TAG"
+
+          if docker container inspect "$BACKUP" >/dev/null 2>&1; then
+            echo "Old DR backup exists. Manual inspection required."
+            exit 1
+          fi
+
+          # Check existing DR container
+          if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
+
+            docker rename "$CONTAINER" "$BACKUP"
+            docker stop "$BACKUP"
+
+          else
+            echo "No existing DR container. First deployment."
+          fi
+
+          rollback() {
+            echo "DR rollback started..."
+
+            docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+
+            if docker container inspect "$BACKUP" >/dev/null 2>&1; then
+              docker start "$BACKUP"
+              docker rename "$BACKUP" "$CONTAINER"
+              echo "DR rollback completed."
+            else
+              echo "No previous DR container available."
+            fi
+          }
+
+          # Start new DR container
+          if ! docker run -d \
+            --name "$CONTAINER" \
+            --restart unless-stopped \
+            -p 8080:80 \
+            "$IMAGE:$TAG"; then
+
+            rollback
+            exit 1
+          fi
+
+          # DR health check
+          HEALTHY=0
+
+          for i in {1..15}; do
+            if curl -fsS http://127.0.0.1:8080/ >/dev/null; then
+              HEALTHY=1
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$HEALTHY" -ne 1 ]; then
+            docker logs "$CONTAINER" || true
+            rollback
+            exit 1
+          fi
+
+          # Remove old backup after successful deployment
+          if docker container inspect "$BACKUP" >/dev/null 2>&1; then
+            docker rm -f "$BACKUP"
+          fi
+
+          echo "DR deployment successful!"
+
+          REMOTE_SCRIPT
+
+          echo "Production and DR deployments completed successfully!"
