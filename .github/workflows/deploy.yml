@@ -20,20 +20,25 @@ jobs:
     runs-on: [self-hosted, linux, x64]
 
     steps:
-      # STEP 1: Get latest source code
+
+      # STEP 1: Checkout source code
       - name: Checkout Code
         uses: actions/checkout@v4
 
       # STEP 2: Login to GitHub Container Registry
       - name: Login to GHCR
         run: |
+          set -Eeuo pipefail
+
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io \
-            -u "${{ github.actor }}" --password-stdin
+            -u "${{ github.actor }}" \
+            --password-stdin
 
       # STEP 3: Build Docker image
       - name: Build Docker Image
         run: |
-          set -e
+          set -Eeuo pipefail
+
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
 
           docker build -t "$IMAGE:${GITHUB_SHA}" .
@@ -42,7 +47,8 @@ jobs:
       # STEP 4: Push image to GHCR
       - name: Push Docker Image
         run: |
-          set -e
+          set -Eeuo pipefail
+
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
 
           docker push "$IMAGE:${GITHUB_SHA}"
@@ -57,6 +63,7 @@ jobs:
           CONTAINER="technova-container"
           BACKUP="technova-container-rollback"
 
+          echo "Pulling Production image..."
           docker pull "$IMAGE:${GITHUB_SHA}"
 
           if ! docker container inspect "$CONTAINER" >/dev/null 2>&1; then
@@ -65,11 +72,11 @@ jobs:
           fi
 
           if docker container inspect "$BACKUP" >/dev/null 2>&1; then
-            echo "Old backup exists. Manual inspection required."
+            echo "Old Production backup exists. Manual inspection required."
             exit 1
           fi
 
-          # Rename and stop old container to release port 8081
+          # Rename and stop old container
           docker rename "$CONTAINER" "$BACKUP"
           docker stop "$BACKUP"
 
@@ -103,6 +110,7 @@ jobs:
               HEALTHY=1
               break
             fi
+
             sleep 2
           done
 
@@ -112,7 +120,7 @@ jobs:
             exit 1
           fi
 
-          # Remove old backup after successful deployment
+          # Remove old backup
           docker rm -f "$BACKUP"
 
           echo "Production deployment successful!"
@@ -122,31 +130,37 @@ jobs:
         env:
           DR_HOST: ${{ secrets.DR_HOST }}
           DR_USER: ${{ secrets.DR_USER }}
-          DR_SSH_KEY: ${{ secrets.DR_SSH_KEY }}
+          DR_SSH_KEY_B64: ${{ secrets.DR_SSH_KEY_B64 }}
           IMAGE: ghcr.io/${{ github.repository }}
           TAG: ${{ github.sha }}
 
         run: |
           set -Eeuo pipefail
 
-          # Validate required secrets
+          # Validate GitHub Secrets
           : "${DR_HOST:?DR_HOST secret is missing}"
           : "${DR_USER:?DR_USER secret is missing}"
-          : "${DR_SSH_KEY:?DR_SSH_KEY secret is missing}"
+          : "${DR_SSH_KEY_B64:?DR_SSH_KEY_B64 secret is missing}"
 
-          # Prepare SSH private key
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
+          # Prepare SSH directory
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
 
           KEY_FILE="$HOME/.ssh/technova_dr_deploy"
 
-          printf '%s\n' "$DR_SSH_KEY" > "$KEY_FILE"
+          # Decode Base64 private key
+          printf '%s' "$DR_SSH_KEY_B64" | base64 --decode > "$KEY_FILE"
           chmod 600 "$KEY_FILE"
 
-          # Always remove private key after this step
+          # Validate decoded private key
+          ssh-keygen -y -f "$KEY_FILE" >/dev/null
+
+          echo "SSH private key validated successfully!"
+
+          # Remove temporary private key after step
           trap 'rm -f "$KEY_FILE"' EXIT
 
-          # Connect to DR and execute deployment script
+          # Connect to DR and deploy
           ssh -i "$KEY_FILE" \
             -o IdentitiesOnly=yes \
             -o BatchMode=yes \
@@ -163,15 +177,19 @@ jobs:
           CONTAINER="technova-dr"
           BACKUP="technova-dr-rollback"
 
-          echo "Pulling Docker image on DR..."
+          echo "Connected to DR server."
+          echo "Pulling Docker image..."
+
+          # Pull latest image
           docker pull "$IMAGE:$TAG"
 
+          # Check existing backup
           if docker container inspect "$BACKUP" >/dev/null 2>&1; then
             echo "Old DR backup exists. Manual inspection required."
             exit 1
           fi
 
-          # Check existing DR container
+          # Rename and stop existing DR container
           if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
 
             docker rename "$CONTAINER" "$BACKUP"
@@ -181,6 +199,7 @@ jobs:
             echo "No existing DR container. First deployment."
           fi
 
+          # DR rollback function
           rollback() {
             echo "DR rollback started..."
 
@@ -189,6 +208,7 @@ jobs:
             if docker container inspect "$BACKUP" >/dev/null 2>&1; then
               docker start "$BACKUP"
               docker rename "$BACKUP" "$CONTAINER"
+
               echo "DR rollback completed."
             else
               echo "No previous DR container available."
@@ -214,16 +234,18 @@ jobs:
               HEALTHY=1
               break
             fi
+
             sleep 2
           done
 
+          # Rollback if health check fails
           if [ "$HEALTHY" -ne 1 ]; then
             docker logs "$CONTAINER" || true
             rollback
             exit 1
           fi
 
-          # Remove old backup after successful deployment
+          # Remove old backup after success
           if docker container inspect "$BACKUP" >/dev/null 2>&1; then
             docker rm -f "$BACKUP"
           fi
@@ -232,4 +254,4 @@ jobs:
 
           REMOTE_SCRIPT
 
-          echo "Production and DR deployments completed successfully!"
+          echo "Production and DR deployment completed successfully!"
